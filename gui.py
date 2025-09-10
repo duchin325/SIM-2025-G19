@@ -7,6 +7,7 @@ from tkinter import ttk, messagebox
 
 import numpy as np
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+import matplotlib.pyplot as plt
 
 from logic import generate_sample, compute_histogram_table
 from viz import create_hist_figure, frequency_table_to_text
@@ -21,6 +22,8 @@ class App(tk.Tk):
         self.title("Generador de Muestras y Histogramas")
         self.geometry("1150x750")
 
+        style = ttk.Style(self)
+        style.configure('Paned.TPanedwindow', sashthickness=8)
         # Estado
         self.sample: np.ndarray | None = None
         self.freq_rows = []
@@ -106,7 +109,10 @@ class App(tk.Tk):
 
     # ------------------- UI: Panel medio (tablas) -------------------
     def _build_tables_frame(self) -> None:
-        frm = ttk.Panedwindow(self, orient="horizontal")
+        # frm = ttk.Panedwindow(self, orient="horizontal")
+        # frm.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+
+        frm = ttk.Panedwindow(self, orient="horizontal", style='Paned.TPanedwindow')
         frm.pack(fill="both", expand=True, padx=8, pady=(0, 8))
 
         # Tabla de muestra (con paginación)
@@ -142,11 +148,21 @@ class App(tk.Tk):
         self.txt_freq.configure(xscrollcommand=xscroll.set)
 
     # ------------------- UI: Panel inferior (gráfico) -------------------
+    # def _build_plot_frame(self) -> None:
+    #     frm = ttk.LabelFrame(self, text="Histograma (matplotlib)")
+    #     frm.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+    #     self.plot_container = frm
+    #     self.canvas = None  # FigureCanvasTkAgg
     def _build_plot_frame(self) -> None:
         frm = ttk.LabelFrame(self, text="Histograma (matplotlib)")
         frm.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         self.plot_container = frm
         self.canvas = None  # FigureCanvasTkAgg
+
+    # Para ajustar tamaño del gráfico según el contenedor
+        self._target_dpi = 100
+        self.plot_container.bind("<Configure>", self._on_plot_container_resize)
+
 
     # ------------------- Acciones -------------------
     def _on_generate(self) -> None:
@@ -189,20 +205,88 @@ class App(tk.Tk):
         except Exception as e:
             messagebox.showerror("Error", f"Ocurrió un error: {e}")
 
+    # def _on_plot(self) -> None:
+    #     if self.sample is None or len(self.sample) == 0:
+    #         messagebox.showwarning("Atención", "Primero debe generar la muestra.")
+    #         return
+    #     bins = int(self.bins_var.get())
+
+    #     fig = create_hist_figure(self.sample, bins)
+
+    #     # Embebido en Tk
+    #     if self.canvas is not None:
+    #         self.canvas.get_tk_widget().destroy()
+    #     self.canvas = FigureCanvasTkAgg(fig, master=self.plot_container)
+    #     self.canvas.draw()
+    #     self.canvas.get_tk_widget().pack(fill="both", expand=True, padx=6, pady=6)
+
     def _on_plot(self) -> None:
+        """Dibuja el histograma, adaptando tamaño al contenedor."""
         if self.sample is None or len(self.sample) == 0:
             messagebox.showwarning("Atención", "Primero debe generar la muestra.")
             return
+
         bins = int(self.bins_var.get())
 
-        fig = create_hist_figure(self.sample, bins)
+    # Tamaño inicial según el contenedor disponible
+        cont_w = max(400, self.plot_container.winfo_width() - 16)
+        cont_h = max(300, self.plot_container.winfo_height() - 60)
+        width_in = cont_w / self._target_dpi
+        height_in = cont_h / self._target_dpi
 
-        # Embebido en Tk
+    # Crear Figure del tamaño adecuado
+        fig = plt.Figure(figsize=(width_in, height_in), dpi=self._target_dpi)
+        ax = fig.add_subplot(111)
+
+    # Histograma (idéntico a create_hist_figure, pero sobre 'ax' local)
+        counts, edges = np.histogram(self.sample, bins=bins)
+        widths = edges[1:] - edges[:-1]
+        ax.bar(edges[:-1], counts, width=widths, align="edge", edgecolor="black")
+
+        ax.set_xlabel("Valor (límites de intervalo)")
+        ax.set_ylabel("Frecuencia")
+        ax.set_title(f"Histograma (n={len(self.sample)}, bins={bins})")
+
+        ax.set_xticks(edges)
+        ax.tick_params(axis="x", labelrotation=45)
+
+        for left, width, c in zip(edges[:-1], widths, counts):
+            if c > 0:
+                ax.text(left + width / 2, c, str(int(c)),
+                    ha="center", va="bottom", fontsize=8)
+
+        ax.grid(axis="y", alpha=0.3)
+        fig.tight_layout()
+
+    # (Re)embebido en Tk
         if self.canvas is not None:
             self.canvas.get_tk_widget().destroy()
+            self.canvas = None
+
         self.canvas = FigureCanvasTkAgg(fig, master=self.plot_container)
         self.canvas.draw()
         self.canvas.get_tk_widget().pack(fill="both", expand=True, padx=6, pady=6)
+
+
+
+
+    def _on_plot_container_resize(self, event: tk.Event) -> None:
+        """Ajusta el tamaño del gráfico al tamaño actual del contenedor."""
+        if self.canvas is None:
+            return
+        fig = self.canvas.figure
+        if fig is None:
+            return
+
+    # espacio interno para márgenes/toolbars
+        width_px = max(200, event.width - 16)
+        height_px = max(200, event.height - 60)
+
+        fig.set_size_inches(width_px / self._target_dpi,
+                        height_px / self._target_dpi,
+                        forward=True)
+        self.canvas.draw_idle()
+
 
     # ------------------- Helpers UI -------------------
     def _refresh_sample_table(self) -> None:
